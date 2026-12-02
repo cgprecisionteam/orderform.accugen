@@ -87,6 +87,11 @@ The button uses the HTML `form` attribute to submit the active form:
 Each form exposes its stage + summary via an `onStatusChange` callback prop so the
 footer can show the spinner and summary text.
 
+**One submit button per screen size** (`placement` prop on `SubmitBar`):
+- `fixed` (page root) shows on `sm` and up (640px+): tablet/desktop.
+- `inline` (rendered at the end of each form) shows below `sm`: phones. Mobile browser
+  toolbars can cover a fixed footer, so phones get a button they scroll to instead.
+
 ### UploadThing v7
 - Auth: `UPLOADTHING_TOKEN` (single env var)
 - File URL: `r.ufsUrl` (not `r.url` — deprecated in v7)

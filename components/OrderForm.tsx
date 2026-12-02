@@ -11,7 +11,7 @@ import {
   MATERIAL_DISPLAY, getMaterialDisplay,
 } from '@/lib/products';
 import { submitOrder, Restoration } from '@/lib/submitOrder';
-import { cn } from '@/lib/utils';
+import { cn, scrollToFirstError } from '@/lib/utils';
 import { labDate, isValidDate, locationError, uploadError } from '@/lib/validation';
 
 /* ── Constants ── */
@@ -34,7 +34,7 @@ function newRestoration(): Restoration {
   return {
     id: Math.random().toString(36).slice(2),
     toothNumbers: [], arch: '',
-    productType: '', material: '', zirconiaTier: '', variant: '', siteCount: '',
+    productType: '', material: '', zirconiaTier: '', variant: '', siteCount: '', thickness: '',
     implantSystem: '', implantPlatform: '',
     shade: '',
   };
@@ -93,6 +93,7 @@ interface RestError {
   zirconiaTier?: string;
   variant?: string;
   siteCount?: string;
+  thickness?: string;
   implantSystem?: string;
   implantPlatform?: string;
   shade?: string;
@@ -114,6 +115,7 @@ export default function OrderForm({ onStatusChange }: OrderFormProps) {
   const [successId, setSuccessId] = useState('');
   const [confirmationSent, setConfirmationSent] = useState(true);
   const [submitError, setSubmitError] = useState('');
+  const [honeypot, setHoneypot] = useState('');
   const lastCardRef = useRef<HTMLDivElement>(null);
 
   const setField = <K extends keyof FormFields>(k: K, v: FormFields[K]) => {
@@ -172,6 +174,7 @@ export default function OrderForm({ onStatusChange }: OrderFormProps) {
         else err.toothNumbers = location;
       }
       if (pt?.siteCounts && !r.siteCount) err.siteCount = 'Select implant site count.';
+      if (pt?.thicknesses && !r.thickness) err.thickness = 'Select a thickness.';
       if (pt?.variants && !r.variant) err.variant = 'Select a sub-type.';
       if (!pt?.noMaterial && (pt?.availableMaterials?.length ?? 0) > 0 && !r.material) err.material = 'Select a material.';
       if (!pt?.noMaterial && r.material === 'Zirconia' && !r.zirconiaTier) err.zirconiaTier = 'Select a Zirconia tier.';
@@ -192,14 +195,14 @@ export default function OrderForm({ onStatusChange }: OrderFormProps) {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (stage === 'uploading' || stage === 'submitting') return;
-    if (!validate()) return;
+    if (!validate()) { scrollToFirstError('order-form'); return; }
     const fileError = uploadError(files);
-    if (fileError) { setSubmitError(fileError); setStage('error'); return; }
+    if (fileError) { setSubmitError(fileError); setStage('error'); scrollToFirstError('order-form'); return; }
     setSubmitError('');
     try {
       setStage(files.length > 0 ? 'uploading' : 'submitting');
       const result = await submitOrder(
-        { ...form, restorations, files },
+        { ...form, restorations, files, website: honeypot },
         () => setStage('submitting'),
       );
       setSuccessId(result.requestId);
@@ -212,6 +215,7 @@ export default function OrderForm({ onStatusChange }: OrderFormProps) {
       console.error(err);
       setSubmitError(err instanceof Error ? err.message : 'Submission failed. Please try again.');
       setStage('error');
+      scrollToFirstError('order-form');
     }
   };
 
@@ -258,9 +262,13 @@ export default function OrderForm({ onStatusChange }: OrderFormProps) {
   return (
     <form id="order-form" onSubmit={handleSubmit} noValidate>
       <div className="space-y-5">
+        {/* Honeypot: hidden from people, bots tend to fill it in. */}
+        <div aria-hidden="true" style={{ position: 'absolute', left: '-10000px', width: 1, height: 1, overflow: 'hidden' }}>
+          <label>Website<input type="text" name="website" tabIndex={-1} autoComplete="off" value={honeypot} onChange={e => setHoneypot(e.target.value)} /></label>
+        </div>
 
         {stage === 'error' && (
-          <div className="bg-red-50 border border-red-200 rounded-2xl px-5 py-4 text-sm text-red-700">
+          <div data-field-error role="alert" className="bg-red-50 border border-red-200 rounded-2xl px-5 py-4 text-sm text-red-700">
             {submitError || 'Submission failed. Please check your connection and try again.'}
           </div>
         )}
@@ -468,6 +476,7 @@ function RestorationCard({
       zirconiaTier: '',
       variant:      '',
       siteCount:    '',
+      thickness:    '',
       ...(newPt?.noMaterial ? { shade: '' } : {}),
       ...(!newPt?.isImplant ? { implantSystem: '', implantPlatform: '' } : {}),
       ...(switchesToArch && !currentIsArch ? { toothNumbers: [] } : {}),
@@ -533,8 +542,8 @@ function RestorationCard({
               onChange={v => onUpdate({ toothNumbers: v })}
             />
           )}
-          {errors.toothNumbers && <p className="mt-1 text-xs text-red-500">{errors.toothNumbers}</p>}
-          {errors.arch && <p className="mt-1 text-xs text-red-500">{errors.arch}</p>}
+          {errors.toothNumbers && <p data-field-error className="mt-1 text-xs text-red-500">{errors.toothNumbers}</p>}
+          {errors.arch && <p data-field-error className="mt-1 text-xs text-red-500">{errors.arch}</p>}
         </div>
 
         {/* 2. Product dropdown */}
@@ -587,6 +596,18 @@ function RestorationCard({
               onChange={s => onUpdate({ siteCount: s })}
               placeholder="Select implant site count…"
               hasError={!!errors.siteCount}
+            />
+          </Field>
+        )}
+
+        {r.productType && pt?.thicknesses && (
+          <Field label="Thickness" required error={errors.thickness}>
+            <SearchableSelect
+              options={pt.thicknesses}
+              value={r.thickness}
+              onChange={t => onUpdate({ thickness: t })}
+              placeholder="Select thickness…"
+              hasError={!!errors.thickness}
             />
           </Field>
         )}
@@ -671,7 +692,7 @@ function Field({ label, required, error, children }: { label: string; required?:
         {label}{required && <span className="text-red-500 ml-0.5">*</span>}
       </label>
       {children}
-      {error && <p className="text-xs text-red-600">{error}</p>}
+      {error && <p data-field-error className="text-xs text-red-600">{error}</p>}
     </div>
   );
 }

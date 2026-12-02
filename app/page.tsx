@@ -26,8 +26,8 @@ export default function HomePage() {
     <>
       <Header />
 
-      {/* Main content — pt-20 clears fixed header, pb-28 clears fixed footer */}
-      <main className="min-h-screen bg-gray-50 pt-20 pb-[calc(7rem+env(safe-area-inset-bottom,0px))]">
+      {/* Main content — pt-20 clears fixed header; on sm+ the bottom padding clears the fixed footer */}
+      <main className="min-h-screen bg-gray-50 pt-20 pb-[calc(2rem+env(safe-area-inset-bottom,0px))] sm:pb-[calc(7rem+env(safe-area-inset-bottom,0px))]">
         <div className="max-w-3xl mx-auto px-4 sm:px-6 py-8">
 
           {/* Page title */}

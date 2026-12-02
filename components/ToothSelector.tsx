@@ -43,7 +43,7 @@ function QuadrantRow({ teeth, selected, onToggle }: { teeth: number[]; selected:
 
 export default function ToothSelector({ selected, onChange }: ToothSelectorProps) {
   const toggle = (n: number) => {
-    onChange(selected.includes(n) ? selected.filter(t => t !== n) : [...selected, n]);
+    onChange(selected.includes(n) ? selected.filter(t => t !== n) : [...selected, n].sort((a, b) => a - b));
   };
 
   return (
@@ -100,7 +100,7 @@ export default function ToothSelector({ selected, onChange }: ToothSelectorProps
       <div className="flex items-center gap-3 pt-0.5">
         <button
           type="button"
-          onClick={() => onChange([...ALL_TEETH])}
+          onClick={() => onChange([...ALL_TEETH].sort((a, b) => a - b))}
           className="text-xs text-blue-600 hover:underline touch-manipulation"
         >
           Select All

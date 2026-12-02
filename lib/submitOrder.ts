@@ -18,6 +18,7 @@ export interface Restoration {
   zirconiaTier: ZirconiaTier | '';
   variant: string;
   siteCount: string;
+  thickness: string;
   // Implant details
   implantSystem: string;
   implantPlatform: string;
@@ -44,10 +45,11 @@ export interface OrderPayload {
   requireTryIn: boolean;
   dataType: 'scan' | 'lab_scan' | 'pickup';
   files: File[];
+  website?: string;
 }
 
 function buildApiItem(r: Restoration) {
-  const productName = resolveProductName(r.productType, r.material, r.zirconiaTier, r.variant, r.siteCount);
+  const productName = resolveProductName(r.productType, r.material, r.zirconiaTier, r.variant, r.siteCount, r.thickness);
   const category    = getRestorationCategory(r.productType);
   const pt          = PRODUCT_TYPES.find(p => p.label === r.productType);
   const unitType    = pt?.unitType ?? 'per_tooth';
@@ -65,6 +67,7 @@ function buildApiItem(r: Restoration) {
     zirconiaTier: r.zirconiaTier,
     variant: r.variant,
     siteCount: r.siteCount,
+    thickness: r.thickness,
     qty: r.arch === 'Both' ? 2 : 1,
     unitType,
     toothNumbers: r.toothNumbers,
@@ -106,6 +109,7 @@ export async function submitOrder(
       requireTryIn:        payload.requireTryIn,
       dataType:            payload.dataType,
       files:               uploadedFiles,
+      website:             payload.website ?? '',
     }),
   });
 

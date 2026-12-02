@@ -3,36 +3,14 @@
 import { useState, useEffect } from 'react';
 import SearchableSelect from './SearchableSelect';
 import SubmitBar from './SubmitBar';
-import { cn } from '@/lib/utils';
-import { labDate, isValidDate } from '@/lib/validation';
+import { cn, scrollToFirstError } from '@/lib/utils';
+import { labDate, isValidDate, TIME_SLOTS } from '@/lib/validation';
 
 function isValidEmail(e: string) {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e);
 }
 
 
-const TIME_SLOTS = [
-  '10:00 AM – 10:30 AM',
-  '10:30 AM – 11:00 AM',
-  '11:00 AM – 11:30 AM',
-  '11:30 AM – 12:00 PM',
-  '12:00 PM – 12:30 PM',
-  '12:30 PM – 1:00 PM',
-  '1:00 PM – 1:30 PM',
-  '1:30 PM – 2:00 PM',
-  '2:00 PM – 2:30 PM',
-  '2:30 PM – 3:00 PM',
-  '3:00 PM – 3:30 PM',
-  '3:30 PM – 4:00 PM',
-  '4:00 PM – 4:30 PM',
-  '4:30 PM – 5:00 PM',
-  '5:00 PM – 5:30 PM',
-  '5:30 PM – 6:00 PM',
-  '6:00 PM – 6:30 PM',
-  '6:30 PM – 7:00 PM',
-  '7:00 PM – 7:30 PM',
-  '7:30 PM – 8:00 PM',
-];
 
 interface FormState {
   clinicName: string;
@@ -64,6 +42,7 @@ export default function ScanRequestForm({ onStatusChange }: ScanRequestFormProps
   const [stage, setStage] = useState<Stage>('idle');
   const [confirmationSent, setConfirmationSent] = useState(true);
   const [submitError, setSubmitError] = useState('');
+  const [honeypot, setHoneypot] = useState('');
 
   const set = <K extends keyof FormState>(k: K, v: string) => {
     setForm((prev) => ({ ...prev, [k]: v }));
@@ -84,14 +63,14 @@ export default function ScanRequestForm({ onStatusChange }: ScanRequestFormProps
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (stage === 'submitting') return;
-    if (!validate()) return;
+    if (!validate()) { scrollToFirstError('scan-form'); return; }
     setSubmitError('');
     setStage('submitting');
     try {
       const res = await fetch('/api/scan-request', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(form),
+        body: JSON.stringify({ ...form, website: honeypot }),
       });
       const result = await res.json();
       if (!res.ok || !result.success) throw new Error(result.error || 'Submission failed. Please try again.');
@@ -102,6 +81,7 @@ export default function ScanRequestForm({ onStatusChange }: ScanRequestFormProps
       console.error(err);
       setSubmitError(err instanceof Error ? err.message : 'Submission failed. Please try again.');
       setStage('error');
+      scrollToFirstError('scan-form');
     }
   };
 
@@ -139,9 +119,13 @@ export default function ScanRequestForm({ onStatusChange }: ScanRequestFormProps
   return (
     <form id="scan-form" onSubmit={handleSubmit} noValidate>
       <div className="space-y-5">
+        {/* Honeypot: hidden from people, bots tend to fill it in. */}
+        <div aria-hidden="true" style={{ position: 'absolute', left: '-10000px', width: 1, height: 1, overflow: 'hidden' }}>
+          <label>Website<input type="text" name="website" tabIndex={-1} autoComplete="off" value={honeypot} onChange={e => setHoneypot(e.target.value)} /></label>
+        </div>
 
         {stage === 'error' && (
-          <div className="bg-red-50 border border-red-200 rounded-2xl px-5 py-4 text-sm text-red-700">
+          <div data-field-error role="alert" className="bg-red-50 border border-red-200 rounded-2xl px-5 py-4 text-sm text-red-700">
             {submitError || 'Submission failed. Please check your connection and try again.'}
           </div>
         )}
@@ -217,7 +201,7 @@ function Field({ label, required, error, children }: { label: string; required?:
         {label}{required && <span className="text-red-500 ml-0.5">*</span>}
       </label>
       {children}
-      {error && <p className="text-xs text-red-600">{error}</p>}
+      {error && <p data-field-error className="text-xs text-red-600">{error}</p>}
     </div>
   );
 }

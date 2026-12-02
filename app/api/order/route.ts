@@ -3,6 +3,10 @@ import { Resend } from 'resend';
 import { isValidDate, locationError, uploadError } from '@/lib/validation';
 import { generateRequestId } from '@/lib/counter';
 import { getMaterialDisplay } from '@/lib/products';
+import {
+  escapeHtml as e, isValidEmail, isAllowedFileUrl, tooLongField,
+  clientIp, rateLimited, TEN_MINUTES, ONE_HOUR,
+} from '@/lib/security';
 
 const SENDER = 'Accugen Dental Lab <orders@accugendental.com>';
 const LAB_EMAIL = 'orders@accugendental.com';
@@ -21,6 +25,7 @@ interface OrderItem {
   zirconiaTier: string;
   variant: string;
   siteCount: string;
+  thickness?: string;
   qty: number;
   unitType: 'per_tooth' | 'per_arch' | 'per_unit';
   toothNumbers: number[];
@@ -42,7 +47,18 @@ interface OrderBody {
   requireTryIn: boolean;
   dataType: 'scan' | 'lab_scan' | 'pickup';
   files: OrderFile[];
+  website?: string; // honeypot: must stay empty
 }
+
+const MAX_ITEMS = 30;
+const FIELD_LIMITS = {
+  clinicName: 200, email: 254, contactName: 200, contactNumber: 50,
+  patientName: 200, generalInstructions: 5000,
+};
+const ITEM_LIMITS = {
+  productType: 100, product: 200, material: 50, zirconiaTier: 50, variant: 100,
+  siteCount: 50, thickness: 20, arch: 10, shade: 50, implantNotes: 500,
+};
 
 /* ── Email helpers ── */
 
@@ -75,38 +91,39 @@ function itemsTable(items: OrderItem[]): string {
 
   function locationDisplay(item: OrderItem): string {
     if (item.unitType === 'per_tooth') {
-      return item.toothNumbers?.length > 0 ? item.toothNumbers.join(', ') : '—';
+      return item.toothNumbers?.length > 0 ? e([...item.toothNumbers].sort((a, b) => a - b).join(', ')) : '—';
     }
     if (item.unitType === 'per_arch') {
-      return item.arch || '—';
+      return e(item.arch) || '—';
     }
-    return String(item.qty ?? 1);
+    return e(item.qty ?? 1);
   }
 
   function materialDisplay(item: OrderItem): string {
     if (!item.material) return '—';
-    return getMaterialDisplay(item.material);
+    return e(getMaterialDisplay(item.material));
   }
 
   function tierDisplay(item: OrderItem): string {
-    if (item.zirconiaTier) return item.zirconiaTier;
-    if (item.variant)      return item.variant;
-    if (item.siteCount)    return item.siteCount;
+    if (item.zirconiaTier) return e(item.zirconiaTier);
+    if (item.variant)      return e(item.variant);
+    if (item.siteCount)    return e(item.siteCount);
+    if (item.thickness)    return `Thickness: ${e(item.thickness)}`;
     return '—';
   }
 
   const rows = items.map((item, i) => `
     <tr>
       <td style="padding:8px 12px;border:1px solid #e5e7eb;color:#6b7280;text-align:center;">${i + 1}</td>
-      <td style="padding:8px 12px;border:1px solid #e5e7eb;">${item.productType || item.product}</td>
+      <td style="padding:8px 12px;border:1px solid #e5e7eb;">${e(item.productType || item.product)}</td>
       <td style="padding:8px 12px;border:1px solid #e5e7eb;">${materialDisplay(item)}</td>
       <td style="padding:8px 12px;border:1px solid #e5e7eb;">${tierDisplay(item)}</td>
       <td style="padding:8px 12px;border:1px solid #e5e7eb;text-align:center;">${locationDisplay(item)}</td>
-      <td style="padding:8px 12px;border:1px solid #e5e7eb;">${item.shade || '—'}</td>
+      <td style="padding:8px 12px;border:1px solid #e5e7eb;">${e(item.shade) || '—'}</td>
     </tr>`).join('');
 
   const implantNotes = items
-    .map((item, i) => item.implantNotes ? `<p style="margin:4px 0;font-size:13px;color:#374151;">Restoration ${i + 1} — ${item.implantNotes}</p>` : '')
+    .map((item, i) => item.implantNotes ? `<p style="margin:4px 0;font-size:13px;color:#374151;">Restoration ${i + 1} — ${e(item.implantNotes)}</p>` : '')
     .filter(Boolean).join('');
 
   return `
@@ -133,8 +150,15 @@ export async function POST(req: NextRequest) {
     const {
       clinicName, email, contactName, contactNumber,
       patientName, items, generalInstructions,
-      deliveryDate, isRush, requireTryIn, dataType, files = [],
+      deliveryDate, isRush, requireTryIn, dataType, files = [], website,
     } = body;
+
+    // Bots fill the hidden honeypot field; real users never see it.
+    if (website) return NextResponse.json({ success: false, error: 'Submission rejected.' }, { status: 400 });
+
+    if (rateLimited(`order:ip:${clientIp(req)}`, 5, TEN_MINUTES)) {
+      return NextResponse.json({ success: false, error: 'Too many submissions. Please wait a few minutes and try again.' }, { status: 429 });
+    }
 
     if (!clinicName || !email || !patientName || !deliveryDate) {
       return NextResponse.json({ success: false, error: 'Missing required fields' }, { status: 400 });
@@ -143,10 +167,22 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ success: false, error: 'No items provided' }, { status: 400 });
     }
 
+    if (!isValidEmail(email)) return NextResponse.json({ success: false, error: 'Enter a valid email address.' }, { status: 400 });
+    if (tooLongField(body as unknown as Record<string, unknown>, FIELD_LIMITS)) return NextResponse.json({ success: false, error: 'One of the fields is too long.' }, { status: 400 });
+    if (!Array.isArray(items) || items.length > MAX_ITEMS || items.some(item => !item || typeof item !== 'object' || tooLongField(item as unknown as Record<string, unknown>, ITEM_LIMITS))) {
+      return NextResponse.json({ success: false, error: 'Invalid restorations.' }, { status: 400 });
+    }
+    if (!['scan', 'lab_scan', 'pickup'].includes(dataType)) return NextResponse.json({ success: false, error: 'Select a case submission method.' }, { status: 400 });
+
     if (!isValidDate(deliveryDate)) return NextResponse.json({ success: false, error: 'Select today or a future date.' }, { status: 400 });
 
     if (!Array.isArray(items) || items.some(item => !item || locationError(item))) return NextResponse.json({ success: false, error: 'Each product requires a valid tooth or arch selection.' }, { status: 400 });
-    if (!Array.isArray(files) || files.some(file => !file) || uploadError(files)) return NextResponse.json({ success: false, error: 'Invalid uploads: maximum 20 files, 64 MB each, 200 MB total.' }, { status: 400 });
+    if (!Array.isArray(files) || files.some(file => !file || !isAllowedFileUrl(file.url) || typeof file.name !== 'string' || file.name.length > 255) || uploadError(files)) return NextResponse.json({ success: false, error: 'Invalid uploads. Please re-attach your files (maximum 20 files, 64 MB each, 200 MB total) and try again.' }, { status: 400 });
+
+    // Limit confirmation emails per recipient so the form can't be used to flood one inbox.
+    if (rateLimited(`order:to:${email.toLowerCase()}`, 10, ONE_HOUR)) {
+      return NextResponse.json({ success: false, error: 'Too many submissions for this email. Please try again later.' }, { status: 429 });
+    }
 
     const requestId = generateRequestId();
     const rushSuffix   = isRush ? ' (Rush)' : '';
@@ -169,37 +205,37 @@ export async function POST(req: NextRequest) {
     const fileRows: [string, string][] = files.length > 0
       ? files.map((f, i) => {
           const downloadUrl = f.url.includes('?') ? `${f.url}&download=1` : `${f.url}?download=1`;
-          return [`File ${i + 1}`, `<a href="${downloadUrl}" download="${f.name}" style="color:#2563eb;">${f.name}</a>`];
+          return [`File ${i + 1}`, `<a href="${e(downloadUrl)}" style="color:#2563eb;">${e(f.name)}</a>`];
         })
       : [];
 
     /* ── Lab email ── */
     const labBody = `
       ${tableSection('Clinic Details', [
-        ['Clinic',  clinicName],
-        ['Doctor',  contactName || '—'],
-        ['Phone',   contactNumber || '—'],
-        ['Email',   `<a href="mailto:${email}" style="color:#2563eb;">${email}</a>`],
+        ['Clinic',  e(clinicName)],
+        ['Doctor',  e(contactName) || '—'],
+        ['Phone',   e(contactNumber) || '—'],
+        ['Email',   `<a href="mailto:${e(email)}" style="color:#2563eb;">${e(email)}</a>`],
       ])}
       ${tableSection('Case Details', [
         ['Request ID',  `<span style="font-family:monospace;">${requestId}</span>`],
-        ['Patient',     patientName],
-        ['Required By', deliveryDate],
+        ['Patient',     e(patientName)],
+        ['Required By', e(deliveryDate)],
         ['Rush',        isRush ? '<span style="color:#dc2626;font-weight:600;">Yes</span>' : 'No'],
         ['Try-in',      requireTryIn ? '<span style="color:#2563eb;font-weight:600;">Required</span>' : 'No'],
         ['Data Input',  dataInputLabel],
       ])}
       ${itemsTable(items)}
-      ${tableSection('Instructions', [['General Instructions', generalInstructions || '—']])}
+      ${tableSection('Instructions', [['General Instructions', e(generalInstructions).replace(/\r?\n/g, '<br/>') || '—']])}
       ${fileRows.length > 0 ? tableSection('Files', fileRows) : ''}`;
 
     /* ── Client email ── */
     const clientBody = `
-      <p style="margin:0 0 16px;">Hi <strong>${clinicName}</strong>,</p>
+      <p style="margin:0 0 16px;">Hi <strong>${e(clinicName)}</strong>,</p>
       <p style="margin:0 0 16px;">Your lab order has been successfully received and is now being processed.</p>
       ${tableSection('Case Details', [
-        ['Patient',     patientName],
-        ['Required By', deliveryDate],
+        ['Patient',     e(patientName)],
+        ['Required By', e(deliveryDate)],
         ['Rush',        isRush ? '<span style="color:#dc2626;font-weight:600;">Yes</span>' : 'No'],
         ['Try-in',      requireTryIn ? '<span style="color:#2563eb;font-weight:600;">Required</span>' : 'No'],
         ['Data Input',  dataInputLabel],

@@ -31,8 +31,10 @@ export default function SubmitBar({
   if (stage === 'done') return null;
 
   return (
-    // Keep the fixed version at the page root. The inline version provides a
-    // scrollable submit action when browser UI obscures the viewport footer.
+    // One button per screen size:
+    // - 'inline' (end of each form) is phone-only: mobile browser toolbars can
+    //   cover a fixed footer, so phones get a button they can scroll to.
+    // - 'fixed' (page root) is for tablet/desktop (sm and up).
     <div
       style={placement === 'fixed' ? {
         position: 'fixed', bottom: 0, left: 0, right: 0, zIndex: 9999,
@@ -40,6 +42,7 @@ export default function SubmitBar({
       } : undefined}
       className={cn(
         'bg-white border-gray-200',
+        placement === 'fixed' ? 'hidden sm:block' : 'sm:hidden',
         placement === 'fixed'
           ? 'border-t shadow-[0_-2px_12px_rgba(0,0,0,0.06)]'
           : 'border rounded-2xl shadow-sm',

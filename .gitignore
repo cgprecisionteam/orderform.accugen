@@ -16,3 +16,6 @@ functions/node_modules/
 
 # Counter (persists in deployment — do not reset)
 # data/counter.json is committed to seed the counter at 0
+
+# Claude Code personal settings (shared launch config can be committed)
+.claude/settings.local.json

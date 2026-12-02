@@ -48,7 +48,7 @@ test('upload limits enforce count, individual size, and combined size', () => {
 });
 
 const order = {
-  clinicName: 'Test clinic', email: 'test@example.com', patientName: 'Test case', deliveryDate: v.labDate(1),
+  clinicName: 'Test clinic', email: 'test@example.com', patientName: 'Test case', deliveryDate: v.labDate(1), dataType: 'scan',
   items: [{ productType: 'Full Crown', unitType: 'per_tooth', toothNumbers: [11], material: 'PMMA', shade: 'A2' }], files: [],
 };
 const scan = { clinicName: 'Test clinic', clinicEmail: 'test@example.com', preferredDate: v.labDate(1), preferredTime: '10:00 AM – 10:30 AM' };
@@ -109,4 +109,78 @@ test('order API rejects missing location and excess uploads before emailing', as
     assert.equal(response.status, 400);
     assert.equal(calls.length, 0);
   }
+});
+
+const evil = '<a href="https://evil.example">click</a><img src=x onerror=alert(1)>';
+test('order emails escape user-supplied HTML', async () => {
+  const body = {
+    ...order, clinicName: evil, patientName: evil, generalInstructions: evil,
+    items: [{ ...order.items[0], shade: '<b>A2</b>', implantNotes: evil }],
+  };
+  const { response, calls } = await callRoute('app/api/order/route.ts', body, [accepted, accepted]);
+  assert.equal(response.status, 200);
+  for (const message of calls) {
+    assert.ok(!message.html.includes('<a href="https://evil.example"'), 'raw link leaked into email');
+    assert.ok(!message.html.includes('<img src=x'), 'raw tag leaked into email');
+    assert.ok(message.html.includes('&lt;a href=&quot;https://evil.example&quot;&gt;'));
+  }
+});
+test('scan emails escape user-supplied HTML', async () => {
+  const { response, calls } = await callRoute('app/api/scan-request/route.ts', { ...scan, clinicName: evil, contactName: evil }, [accepted, accepted]);
+  assert.equal(response.status, 200);
+  for (const message of calls) assert.ok(!message.html.includes('<a href="https://evil.example"'));
+});
+test('order API only accepts UploadThing file links', async () => {
+  const good = { url: 'https://abc123.ufs.sh/f/key', name: 'scan.stl', size: 10 };
+  const ok = await callRoute('app/api/order/route.ts', { ...order, files: [good] }, [accepted, accepted]);
+  assert.equal(ok.response.status, 200);
+  for (const url of ['https://evil.example/f/key', 'http://abc123.ufs.sh/f/key', 'javascript:alert(1)', 'https://ufs.sh.evil.example/x']) {
+    const { response, calls } = await callRoute('app/api/order/route.ts', { ...order, files: [{ ...good, url }] }, []);
+    assert.equal(response.status, 400, url);
+    assert.equal(calls.length, 0);
+  }
+});
+test('APIs reject honeypot, bad email and unknown time slot before emailing', async () => {
+  for (const [route, body] of [
+    ['app/api/order/route.ts', { ...order, website: 'spam' }],
+    ['app/api/order/route.ts', { ...order, email: 'not-an-email' }],
+    ['app/api/order/route.ts', { ...order, patientName: 'x'.repeat(201) }],
+    ['app/api/scan-request/route.ts', { ...scan, website: 'spam' }],
+    ['app/api/scan-request/route.ts', { ...scan, preferredTime: '<b>3 AM</b>' }],
+  ]) {
+    const { response, calls } = await callRoute(route, body, []);
+    assert.equal(response.status, 400, JSON.stringify(body).slice(0, 80));
+    assert.equal(calls.length, 0);
+  }
+});
+test('order API rate-limits repeated submissions from one address', async () => {
+  class Resend { emails = { send: async () => accepted }; }
+  const api = load('app/api/order/route.ts', {
+    resend: { Resend },
+    'next/server': { NextResponse: { json: (body, init) => ({ body, status: init?.status ?? 200 }) } },
+  });
+  const req = { json: async () => order, headers: { get: h => (h === 'x-forwarded-for' ? '203.0.113.9' : null) } };
+  const statuses = [];
+  for (let i = 0; i < 6; i++) statuses.push((await api.POST(req)).status);
+  assert.deepEqual(statuses, [200, 200, 200, 200, 200, 429]);
+});
+
+test('request IDs use India time regardless of server timezone', () => {
+  const { generateRequestId } = load('lib/counter.ts');
+  // 2026-04-10 21:00:05 UTC is 2026-04-11 02:30:05 in India.
+  assert.equal(generateRequestId(new Date(Date.UTC(2026, 3, 10, 21, 0, 5))), 'REQ-11042026-023005');
+  assert.equal(generateRequestId(new Date(Date.UTC(2026, 3, 10, 18, 30, 0))), 'REQ-11042026-000000');
+});
+test('bridges need at least two teeth; duplicate teeth are rejected', () => {
+  for (const productType of ['Bridge', 'Implant Bridge']) {
+    assert.ok(v.locationError({ productType, toothNumbers: [11] }));
+    assert.equal(v.locationError({ productType, toothNumbers: [11, 12] }), undefined);
+  }
+  assert.equal(v.locationError({ productType: 'Full Crown', toothNumbers: [11] }), undefined);
+  assert.ok(v.locationError({ productType: 'Full Crown', toothNumbers: [11, 11] }));
+});
+test('order email lists teeth in numeric order', async () => {
+  const body = { ...order, items: [{ ...order.items[0], toothNumbers: [23, 11, 21] }] };
+  const { calls } = await callRoute('app/api/order/route.ts', body, [accepted, accepted]);
+  assert.ok(calls[0].html.includes('11, 21, 23'));
 });

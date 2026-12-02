@@ -1,6 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { Resend } from 'resend';
-import { isValidDate } from '@/lib/validation';
+import { isValidDate, TIME_SLOTS } from '@/lib/validation';
+import {
+  escapeHtml as e, isValidEmail, tooLongField,
+  clientIp, rateLimited, TEN_MINUTES, ONE_HOUR,
+} from '@/lib/security';
 
 const SENDER = 'Accugen Dental Lab <orders@accugendental.com>';
 const LAB_EMAIL = 'orders@accugendental.com';
@@ -12,7 +16,10 @@ interface ScanRequestBody {
   contactNumber: string;
   preferredDate: string;
   preferredTime: string;
+  website?: string; // honeypot: must stay empty
 }
+
+const FIELD_LIMITS = { clinicName: 200, clinicEmail: 254, contactName: 200, contactNumber: 50 };
 
 function row(label: string, value: string) {
   return `
@@ -37,13 +44,26 @@ export async function POST(req: NextRequest) {
     const resend = new Resend(apiKey);
     const body: ScanRequestBody = await req.json();
 
-    const { clinicName, clinicEmail, contactName, contactNumber, preferredDate, preferredTime } = body;
+    const { clinicName, clinicEmail, contactName, contactNumber, preferredDate, preferredTime, website } = body;
+
+    if (website) return NextResponse.json({ success: false, error: 'Submission rejected.' }, { status: 400 });
+
+    if (rateLimited(`scan:ip:${clientIp(req)}`, 5, TEN_MINUTES)) {
+      return NextResponse.json({ success: false, error: 'Too many submissions. Please wait a few minutes and try again.' }, { status: 429 });
+    }
 
     if (!clinicName || !clinicEmail || !preferredDate || !preferredTime) {
       return NextResponse.json({ success: false, error: 'Missing required fields' }, { status: 400 });
     }
 
+    if (!isValidEmail(clinicEmail)) return NextResponse.json({ success: false, error: 'Enter a valid email address.' }, { status: 400 });
+    if (tooLongField(body as unknown as Record<string, unknown>, FIELD_LIMITS)) return NextResponse.json({ success: false, error: 'One of the fields is too long.' }, { status: 400 });
+    if (!TIME_SLOTS.includes(preferredTime)) return NextResponse.json({ success: false, error: 'Select a valid time slot.' }, { status: 400 });
     if (!isValidDate(preferredDate)) return NextResponse.json({ success: false, error: 'Select today or a future date.' }, { status: 400 });
+
+    if (rateLimited(`scan:to:${clinicEmail.toLowerCase()}`, 10, ONE_HOUR)) {
+      return NextResponse.json({ success: false, error: 'Too many submissions for this email. Please try again later.' }, { status: 429 });
+    }
 
     const labSubject = `New Scan Request — ${clinicName}`;
     const clientSubject = 'New Scan Request Received';
@@ -60,15 +80,15 @@ export async function POST(req: NextRequest) {
   <div style="padding:24px 28px">
 
     ${section('Clinic Details',
-      row('Clinic', clinicName) +
-      row('Contact', contactName || '—') +
-      row('Phone', contactNumber || '—') +
-      row('Email', `<a href="mailto:${clinicEmail}" style="color:#2563eb">${clinicEmail}</a>`)
+      row('Clinic', e(clinicName)) +
+      row('Contact', e(contactName) || '—') +
+      row('Phone', e(contactNumber) || '—') +
+      row('Email', `<a href="mailto:${e(clinicEmail)}" style="color:#2563eb">${e(clinicEmail)}</a>`)
     )}
 
     ${section('Requested Slot',
-      row('Date', preferredDate) +
-      row('Time', preferredTime)
+      row('Date', e(preferredDate)) +
+      row('Time', e(preferredTime))
     )}
 
     <p style="margin:20px 0 0;font-size:12px;color:#9ca3af">— Accugen Order System</p>
@@ -86,13 +106,13 @@ export async function POST(req: NextRequest) {
   </div>
 
   <div style="padding:24px 28px">
-    <p style="margin:0 0 20px;font-size:15px;color:#111827">Hi <strong>${clinicName}</strong>,</p>
+    <p style="margin:0 0 20px;font-size:15px;color:#111827">Hi <strong>${e(clinicName)}</strong>,</p>
     <p style="margin:0 0 20px;font-size:14px;color:#374151">Your intraoral scan request has been received.</p>
     <p style="margin:0 0 20px;font-size:14px;color:#374151">We will confirm slot availability shortly.</p>
 
     ${section('Request Details',
-      row('Date', preferredDate) +
-      row('Time', preferredTime)
+      row('Date', e(preferredDate)) +
+      row('Time', e(preferredTime))
     )}
 
     <div style="margin-top:24px;padding:14px 16px;background:#f0f9ff;border:1px solid #bae6fd;border-radius:6px;font-size:13px;color:#0369a1">

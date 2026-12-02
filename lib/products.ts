@@ -43,7 +43,11 @@ export interface ProductTypeConfig {
   noMaterial?: boolean;
   variants?: string[];
   siteCounts?: string[];
+  thicknesses?: string[];
+  minTeeth?: number;       // e.g. bridges need at least 2 teeth
 }
+
+const ORTHO_THICKNESSES = ['1 mm', '1.5 mm', '2 mm', '3 mm'];
 
 // ─── PRODUCT TYPES ───────────────────────────────────────────────────────────
 // This is the single source of truth. All form dropdowns and email output
@@ -55,7 +59,7 @@ export const PRODUCT_TYPES: ProductTypeConfig[] = [
   // ── Restorations ──────────────────────────────────────────────────────────
   { label: 'Full Crown',   group: 'restoration', unitType: 'per_tooth', isImplant: false,
     availableMaterials: ['Zirconia', 'Lithium Disilicate', 'PMMA', 'G-CAM'] },
-  { label: 'Bridge',       group: 'restoration', unitType: 'per_tooth', isImplant: false,
+  { label: 'Bridge',       group: 'restoration', unitType: 'per_tooth', isImplant: false, minTeeth: 2,
     availableMaterials: ['Zirconia', 'Lithium Disilicate', 'PMMA', 'G-CAM'] },
   { label: 'Inlay/Onlay', group: 'restoration', unitType: 'per_tooth', isImplant: false,
     availableMaterials: ['Zirconia', 'Lithium Disilicate'] },
@@ -66,7 +70,7 @@ export const PRODUCT_TYPES: ProductTypeConfig[] = [
   // ── Implant ───────────────────────────────────────────────────────────────
   { label: 'Implant Crown (Ti Base by Dentist)', group: 'implant', unitType: 'per_tooth', isImplant: true,
     availableMaterials: ['Zirconia', 'Lithium Disilicate', 'PMMA', 'G-CAM'] },
-  { label: 'Implant Bridge',                    group: 'implant', unitType: 'per_tooth', isImplant: true,
+  { label: 'Implant Bridge',                    group: 'implant', unitType: 'per_tooth', isImplant: true, minTeeth: 2,
     availableMaterials: ['Zirconia', 'PMMA'] },
   { label: 'Implant Crown + Custom Abutment',   group: 'implant', unitType: 'per_tooth', isImplant: true,
     availableMaterials: ['Zirconia', 'PMMA'] },
@@ -87,10 +91,10 @@ export const PRODUCT_TYPES: ProductTypeConfig[] = [
     siteCounts: ['2 Implant Sites', '3 Implant Sites', '4-6 Implant Sites', '7+ Implant Sites'] },
 
   // ── Orthodontic appliances ────────────────────────────────────────────────
-  { label: 'Ortho (Night Guard)', group: 'ortho', unitType: 'per_arch', isImplant: false,
-    noMaterial: true, availableMaterials: [] },
-  { label: 'Ortho (Essix Retainer)', group: 'ortho', unitType: 'per_arch', isImplant: false,
-    noMaterial: true, availableMaterials: [] },
+  { label: 'Night Guard', group: 'ortho', unitType: 'per_arch', isImplant: false,
+    noMaterial: true, availableMaterials: [], thicknesses: ORTHO_THICKNESSES },
+  { label: 'Clear Essix Type Retainer', group: 'ortho', unitType: 'per_arch', isImplant: false,
+    noMaterial: true, availableMaterials: [], thicknesses: ORTHO_THICKNESSES },
 
 ];
 
@@ -99,7 +103,7 @@ export const PRODUCT_TYPES: ProductTypeConfig[] = [
 // ─────────────────────────────────────────────────────────────────────────────
 
 /**
- * Resolves a (productType, material, tier, variant, siteCount) tuple to the
+ * Resolves a (productType, material, tier, variant, siteCount, thickness) tuple to the
  * canonical product name string that appears in emails.
  */
 export function resolveProductName(
@@ -108,7 +112,10 @@ export function resolveProductName(
   tier: ZirconiaTier | '',
   variant = '',
   siteCount = '',
+  thickness = '',
 ): string {
+  if (thickness) return `${productType} (${thickness})`;
+
   if (productType === 'Malo Framework + Crowns (Implant Full Arch)') {
     return `Malo Framework + Zirconia Crowns ${tier}`;
   }
@@ -141,8 +148,8 @@ export function resolveProductName(
 /** Maps a product label to the legacy catalogue category string (used in email). */
 export function getRestorationCategory(productType: string): string {
   switch (productType) {
-    case 'Ortho (Night Guard)':
-    case 'Ortho (Essix Retainer)':          return 'Ortho';
+    case 'Night Guard':
+    case 'Clear Essix Type Retainer':      return 'Ortho';
     case 'Inlay/Onlay':                    return 'Inlay/Onlay';
     case 'Veneer':                         return 'Veneers';
     case 'Implant Crown + Custom Abutment': return 'Implant Crown + Custom Abutment';
