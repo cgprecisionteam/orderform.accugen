@@ -7,8 +7,11 @@ const f = createUploadthing();
 
 export const ourFileRouter = {
   orderFiles: f({
-    image: { maxFileSize: '64MB', maxFileCount: MAX_FILES },
-    blob: { maxFileSize: '64MB', maxFileCount: MAX_FILES },
+    // Photos open in the browser (useful for shade matching).
+    image: { maxFileSize: '64MB', maxFileCount: MAX_FILES, contentDisposition: 'inline' },
+    // STL, ZIP and PDF files download instead of opening. Without this, browsers
+    // show STL files as unreadable text.
+    blob: { maxFileSize: '64MB', maxFileCount: MAX_FILES, contentDisposition: 'attachment' },
   })
     .middleware(({ req, files }) => {
       // Uploads need no login, so cap how often one address can upload.

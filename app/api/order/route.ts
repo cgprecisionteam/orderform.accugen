@@ -204,8 +204,8 @@ export async function POST(req: NextRequest) {
     // File rows
     const fileRows: [string, string][] = files.length > 0
       ? files.map((f, i) => {
-          const downloadUrl = f.url.includes('?') ? `${f.url}&download=1` : `${f.url}?download=1`;
-          return [`File ${i + 1}`, `<a href="${e(downloadUrl)}" style="color:#2563eb;">${e(f.name)}</a>`];
+          // Whether a file downloads or opens is set at upload time (lib/uploadthing.ts).
+          return [`File ${i + 1}`, `<a href="${e(f.url)}" style="color:#2563eb;">${e(f.name)}</a>`];
         })
       : [];
 
